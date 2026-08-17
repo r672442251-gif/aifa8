@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "fractera-project": {
+      "command": "node",
+      "args": [
+        "scripts/mcp/fractera-project.mjs"
+      ],
+      "env": {}
+    }
+  }
+}

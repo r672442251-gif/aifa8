@@ -5,6 +5,7 @@ import { blogPost } from '@/app/[lang]/(publicLayer)/blog/_lib/post'
 import { POSTS } from '@/app/[lang]/(publicLayer)/blog/_list.generated'
 import { getBlogUi } from '@/app/[lang]/(publicLayer)/blog/_data'
 import { catalogueUi } from '@/app/[lang]/(publicLayer)/products/_data'
+import { moodUi, MOODS as MOOD_KEYS } from '@/app/[lang]/(publicLayer)/(mood)/mood-day/_lib/mood.i18n'
 import { footerPage } from '@/lib/pages/footer-page'
 import { data as privacyData } from '@/app/[lang]/(publicLayer)/(footerPages)/privacy/_data'
 import { data as termsData } from '@/app/[lang]/(publicLayer)/(footerPages)/terms/_data'
@@ -86,6 +87,23 @@ export function publicSurfaces(lang: string): Surface[] {
         ].join('\n'),
     },
     {
+      // Настроение дня — публичная страница продукта p1. Машинная версия
+      // объявляется РЯДОМ с человеческой: агент, пришедший по карте, иначе
+      // разбирает HTML вместе с меню, подвалом и баннером согласия.
+      subPath: '/mood-day',
+      title: moodUi(lang).title,
+      description: moodUi(lang).description,
+      section: 'main',
+      body: () => {
+        const ui = moodUi(lang)
+        return [
+          `# ${ui.title}`, '', `> ${ui.description}`, '', ui.lead, '',
+          ...MOOD_KEYS.map((m) => `- ${ui.faces[m]}`),
+          '', ui.changeHint,
+        ].join(String.fromCharCode(10))
+      },
+    },
+    {
       subPath: '/products',
       title: cat.metaTitle,
       description: cat.metaDescription,
@@ -144,6 +162,16 @@ export function publicSurfaces(lang: string): Surface[] {
     })
   }
 
+  // Страница «кнопка настроения» — кейс p1 `01-tap-for-a-random-prize`.
+  //
+  // 🔒 РЕГИСТРИРУЕТСЯ ЗДЕСЬ, ИНАЧЕ МАРШРУТ `index.md` НЕ ЗНАЕТ, ЧТО ОТДАВАТЬ.
+  // Сторож `check:aio` требует машинный близнец у каждой публичной страницы, а
+  // близнец берёт тело отсюда: места два, и пропуск любого — тихая пустота.
+  //
+  // Раздел 'main': это экран продукта, а не документ; среди правовых страниц
+  // его искали бы последним.
+  {
+  }
   return surfaces
 }
 

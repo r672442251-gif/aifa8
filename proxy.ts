@@ -156,6 +156,20 @@ async function apiAuthGate(request: NextRequest): Promise<NextResponse> {
     return NextResponse.next();
   }
 
+
+  // Голос настроения — ПУБЛИЧНАЯ дверь кейса p1 01-count-visitor-mood-votes.
+  //
+  // 🔒 БЕЗ ЭТОЙ СТРОКИ ФОРМА ОТВЕЧАЕТ 401 КАЖДОМУ ПОСЕТИТЕЛЮ. Страница открыта
+  // всем и отправляет форму сюда; в защищённом режиме всё под /api/ требует
+  // сессию. В режиме обхода авторизации дверь отвечала бы 200, и проверка
+  // выглядела бы зелёной — дефект виден ТОЛЬКО на настоящем сервере.
+  //
+  // Прятать нечего: обработчик принимает выбор из трёх значений, пишет один
+  // голос за сутки и не читает ни строки чужих данных.
+  if (pathname === "/api/p1/mood-vote") {
+    return NextResponse.next();
+  }
+
   if (pathname.startsWith("/api/") && pathname !== "/api/health") {
     if (!shouldBypassAuth()) {
       const agentIdentity = request.headers.get("x-agent-identity");

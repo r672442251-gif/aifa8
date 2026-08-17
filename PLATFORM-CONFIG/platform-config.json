@@ -1,0 +1,27 @@
+{
+  "instructions": {
+    "doc-dynamic-workflows": false,
+    "doc-platform-tools": true,
+    "doc-architecture": true,
+    "doc-seo": true,
+    "doc-aio": true,
+    "doc-pwa": true,
+    "doc-glossary": true,
+    "doc-lessons": true,
+    "doc-antipatterns": true,
+    "doc-design": true,
+    "doc-sections": true,
+    "doc-parallel-routing": false,
+    "doc-coding-standards": true,
+    "doc-troubleshooting": true,
+    "doc-context-state": false,
+    "doc-testing": true,
+    "doc-single-agent": true,
+    "doc-dialogue-format": true,
+    "doc-content-engine": true,
+    "doc-passport": true,
+    "doc-case-to-step": true,
+    "doc-use-cases": true,
+    "doc-steps": true
+  }
+}

@@ -3,6 +3,7 @@ import { slugify } from "@/lib/ids"
 import { mkdirSync } from "fs"
 import { join, dirname } from "path"
 import { remoteDb } from "./remote-client"
+import { dataService } from "@/lib/fractera/data-service"
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS products (
@@ -26,6 +27,72 @@ const SCHEMA = `
     media_blur   TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+  -- ── Шаги разработки (владелец 2026-08-17) ─────────────────────────────────
+  --
+  -- 🔒 РАНЬШЕ ЭТО БЫЛИ ФАЙЛЫ: development-docs/DEVELOPMENT-STEPS/{NEW,COMPLETED}.
+  -- Конвейер из двух папок работает, пока шагов десяток и читает их один агент.
+  -- Он ломается на трёх вещах сразу: «покажи все незакрытые шаги этого продукта»
+  -- требует прочитать КАЖДЫЙ файл; статус хранится и в имени папки, и внутри
+  -- файла, то есть в двух местах; а перенос между папками — это две операции с
+  -- диском, из которых вторая может не случиться.
+  --
+  -- Таблица отвечает на вопрос запросом и держит статус в одном месте.
+  --
+  -- 🔒 НОМЕР СКВОЗНОЙ ПО ВСЕМУ СЕРВЕРУ, А НЕ ВНУТРИ ПРОДУКТА. Номера шагов лежат
+  -- ещё и в PRODUCTS-CONFIG оглавлением («шаги этого продукта: 12, 13»), и
+  -- нумерация внутри продукта сделала бы это оглавление бессмысленным: число 12
+  -- само по себе не называло бы шаг. Сквозной номер называет.
+  CREATE TABLE IF NOT EXISTS development_steps (
+    number      INTEGER PRIMARY KEY,
+    -- Чей это шаг. 'platform' — законное значение, а не заглушка: тема, языки,
+    -- офлайн-кэш принадлежат всему серверу, и навязанный им product_id был бы
+    -- полем, которое врёт.
+    product_id  TEXT NOT NULL DEFAULT 'platform',
+    title       TEXT NOT NULL,
+    -- new | in-progress | blocked | done | cancelled
+    status      TEXT NOT NULL DEFAULT 'new',
+    -- optional | mandatory | critical
+    importance  TEXT NOT NULL DEFAULT 'mandatory',
+    -- work | decomposition. Шаг декомпозиции — единственный на продукт, и его
+    -- ищут запросом, а не по совпадению заголовка: строка, по которой сверяются,
+    -- переживёт ровно до первой правки формулировки.
+    kind        TEXT NOT NULL DEFAULT 'work',
+    -- Слаги кейсов, ради которых шаг существует, JSON-массивом. Шаг, не
+    -- служащий ни одному кейсу, — это работа, которую никто не заказывал.
+    cases       TEXT,
+    -- Задание: что сделать. Пишется при создании и правится на этапе
+    -- перепроверки (devStatus = revision).
+    plan        TEXT,
+    -- Отчёт: что вышло. Пусто, пока шаг не закрыт.
+    result      TEXT,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+  );
+  CREATE INDEX IF NOT EXISTS development_steps_product ON development_steps (product_id, status);
+  -- ── Продукт p1: нажатия «кнопки настроения» (кейс 01-tap-for-a-random-prize) ──
+  --
+  -- Имя с приставкой p1_ — правило четырёх корней: таблицы продукта держатся
+  -- за его вечный id, а не за название или адрес, которые владелец меняет.
+  -- Голоса настроения — продукт p1, кейс 01-count-visitor-mood-votes.
+  -- Префикс имени от вечного id продукта (правило четырёх корней).
+  CREATE TABLE IF NOT EXISTS p1_mood_votes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- Кто голосовал. Не личность: случайная метка в куке, живущая сутки.
+    -- Хранить что-то опознающее человека ради счётчика смайликов незачем.
+    voter      TEXT NOT NULL,
+    -- good | plain | bad
+    mood       TEXT NOT NULL,
+    -- День голосования строкой YYYY-MM-DD: «один голос в сутки» проверяется
+    -- сравнением дней, а не вычитанием времени — иначе правило зависело бы от
+    -- часа, в который человек нажал вчера.
+    day        TEXT NOT NULL,
+    voted_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+  );
+  -- 🔒 ОДИН ГОЛОС В СУТКИ ДЕРЖИТ БАЗА, А НЕ ПРОВЕРКА В КОДЕ. Проверка «уже
+  -- голосовал?» и вставка — две операции, и между ними влезает второе нажатие.
+  -- Уникальный ключ делает второй голос физически невозможным, а смену выбора —
+  -- обновлением той же строки.
+  CREATE UNIQUE INDEX IF NOT EXISTS p1_mood_votes_one_per_day ON p1_mood_votes (voter, day);
   CREATE TABLE IF NOT EXISTS site_settings (
     id            INTEGER PRIMARY KEY DEFAULT 1,
     custom_domain TEXT,
@@ -241,6 +308,9 @@ function makeLocalDb() {
   if (!cols.has('description')) safeAddColumn(sqlite, `ALTER TABLE products ADD COLUMN description TEXT`)
   if (!cols.has('i18n'))        safeAddColumn(sqlite, `ALTER TABLE products ADD COLUMN i18n       TEXT`)
 
+  // Колонки, появившиеся позже своей таблицы, — см. `LATE_COLUMNS`.
+  for (const sql of LATE_COLUMNS) safeAddColumn(sqlite, sql)
+
   seedProducts(sqlite)
   // (step 500) The ALTER blocks for deployment_records / telegram_notes / automation_finance
   // / automation_images are gone with their tables — those warehouses belonged to the
@@ -259,11 +329,44 @@ function makeLocalDb() {
   }
 }
 
+/**
+ * Колонки, добавленные ПОСЛЕ появления своей таблицы.
+ *
+ * 🔒 `CREATE TABLE IF NOT EXISTS` НЕ ДОБАВЛЯЕТ КОЛОНКУ — на сервере, где таблица
+ * уже есть, он молча ничего не делает. Проверено живьём 2026-08-17: `kind`
+ * объявили в SCHEMA, развернули, и колонки в базе не появилось.
+ *
+ * Добавляем вслепую и глотаем РОВНО «колонка уже есть»: это и есть штатный
+ * результат на всех серверах, кроме первого запуска. Тот же приём, что у
+ * `safeAddColumn` для локального пути.
+ */
+const LATE_COLUMNS = [
+  `ALTER TABLE development_steps ADD COLUMN kind TEXT NOT NULL DEFAULT 'work'`,
+]
+
 async function initRemoteSchema() {
   await remoteDb.exec(SCHEMA.trim())
   await remoteDb.exec(DROP_LEGACY.trim())
+  for (const sql of LATE_COLUMNS) {
+    try {
+      await remoteDb.exec(sql)
+    } catch (e) {
+      if (!/duplicate column/i.test(String(e))) throw e
+    }
+  }
 }
 
-export const db = (process.env.REMOTE_DATA_URL && process.env.DATA_API_KEY)
+// 🔒 ВЫБОР ХРАНИЛИЩА СПРАШИВАЕТ КЛЮЧ У ОБЩЕГО РЕШАТЕЛЯ (2026-08-17).
+//
+// Здесь стояло `process.env.DATA_API_KEY` — имя, которого в окружении сервера
+// нет: установщик пишет `DATA_SECRET`. Условие никогда не выполнялось, и КАЖДЫЙ
+// сервер работал с локальным SQLite вместо слоя данных, ни разу об этом не
+// сказав: обе ветки исправны, отличается только адресат записи.
+//
+// Адрес по-прежнему обязателен явно. `dataService()` подставляет `localhost:3300`
+// по умолчанию, и полагаться на это умолчание здесь нельзя: на машине
+// разработчика без `REMOTE_DATA_URL` приложение начало бы стучаться в
+// несуществующую службу вместо того, чтобы честно открыть локальный файл.
+export const db = (process.env.REMOTE_DATA_URL && dataService().key)
   ? (initRemoteSchema().catch(console.error), remoteDb)
   : makeLocalDb()
